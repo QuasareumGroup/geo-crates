@@ -1,0 +1,15 @@
+[package]
+name = "mgrs-tile"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+authors = ["Quasareum"]
+description = "MGRS 100 km grid square of a WGS84 point (e.g. \"30TXQ\"), the tile naming used by Sentinel-2."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/QuasareumGroup/geo-crates"
+readme = "README.md"
+keywords = ["mgrs", "sentinel-2", "utm", "gis", "satellite"]
+categories = ["science::geo"]
+
+[dependencies]
+utm = "0.1"

@@ -1,0 +1,39 @@
+# Publishes to crates.io with trusted publishing (OIDC): no token stored in
+# GitHub. Pushing a tag `cog-window-v0.1.1` or `mgrs-tile-v0.1.1` publishes that
+# crate (the tag version must match its Cargo.toml).
+name: Publish
+
+on:
+  push:
+    tags: ["cog-window-v*", "mgrs-tile-v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Crate and version from tag
+        id: tag
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          crate="${tag%-v*}"
+          version="${tag##*-v}"
+          declared=$(cargo metadata --no-deps --format-version 1 | jq -r --arg c "$crate" '.packages[] | select(.name==$c) | .version')
+          if [ "$declared" != "$version" ]; then
+            echo "Tag says $version but $crate Cargo.toml says $declared" >&2
+            exit 1
+          fi
+          echo "crate=$crate" >> "$GITHUB_OUTPUT"
+      - run: cargo test -p "${{ steps.tag.outputs.crate }}"
+      - name: Authenticate with crates.io (OIDC)
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish
+        run: cargo publish -p "${{ steps.tag.outputs.crate }}"
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -1,0 +1,22 @@
+[package]
+name = "cog-window"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+authors = ["Quasareum"]
+description = "Read pixel windows from Cloud Optimized GeoTIFFs (COG) over HTTP range requests or local files, in pure Rust."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/QuasareumGroup/geo-crates"
+readme = "README.md"
+keywords = ["cog", "geotiff", "satellite", "raster", "gis"]
+categories = ["science::geo", "encoding"]
+exclude = ["tests/data/*.py"]
+
+[features]
+default = ["http"]
+## HTTP range-request source built on reqwest (blocking).
+http = ["dep:reqwest"]
+
+[dependencies]
+tiff = "0.9"
+reqwest = { version = "0.12", optional = true, default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
