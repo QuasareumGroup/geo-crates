@@ -1,11 +1,20 @@
 # cog-window
 
+[![crates.io](https://img.shields.io/crates/v/cog-window.svg)](https://crates.io/crates/cog-window)
+[![docs.rs](https://docs.rs/cog-window/badge.svg)](https://docs.rs/cog-window)
+[![CI](https://github.com/QuasareumGroup/geo-crates/actions/workflows/ci.yml/badge.svg)](https://github.com/QuasareumGroup/geo-crates/actions/workflows/ci.yml)
+
 Read pixel windows from **Cloud Optimized GeoTIFFs** in pure Rust, over HTTP
-range requests or from local files. No GDAL.
+range requests or from local files. No GDAL, no C toolchain: it builds with a
+plain `cargo build` and cross-compiles like any Rust crate.
 
 Only the header and the internal tiles that intersect the window are fetched:
-reading 100 × 100 pixels from an 800 MB Sentinel-2 band costs a few hundred
-kilobytes.
+a small window of a 218 MB Sentinel-2 band costs two HTTP requests and about
+1.3 MB.
+
+```console
+cargo add cog-window
+```
 
 ```rust
 use cog_window::{Cog, HttpSource, Window};
@@ -17,6 +26,13 @@ let r = cog.read_window(Window::new(5000, 5000, 64, 64))?;
 println!("{:?}, EPSG {:?}, {:?}", cog.dimensions(), cog.epsg(), cog.geo_transform());
 let values: Vec<f64> = r.data.to_f64();
 ```
+
+From a longitude/latitude instead of pixel coordinates: see the
+[`point_to_pixels`](https://github.com/QuasareumGroup/geo-crates/blob/main/crates/cog-window/examples/point_to_pixels.rs)
+example, which uses [`mgrs-tile`](https://crates.io/crates/mgrs-tile) to find
+the Sentinel-2 tile and computes the NDVI of a burnt and an intact forest.
+
+## Features
 
 - Sources: `HttpSource` (feature `http`, default, blocking `reqwest` with
   retries), `FileSource`, or your own `RangeSource` (object store, cache…).
