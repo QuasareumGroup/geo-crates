@@ -1,10 +1,10 @@
 //! Read pixel windows from Cloud Optimized GeoTIFFs (COG), in pure Rust.
 //!
 //! Only the header and the internal tiles that intersect the requested window
-//! are fetched, so reading a 100 × 100 pixel window from a 800 MB satellite
-//! image costs a few hundred kilobytes. Works over HTTP range requests
-//! (feature `http`, on by default) or on local files, and on any
-//! [`RangeSource`] you implement.
+//! are fetched: a small window of a 218 MB Sentinel-2 band costs two HTTP
+//! requests and about 1.3 MB (the header and one internal tile). Works over
+//! HTTP range requests (feature `http`, on by default), on local files, and
+//! on any [`RangeSource`] you implement.
 //!
 //! Decoding (DEFLATE, LZW, predictors…) is done by the [`tiff`] crate.
 //! The API is blocking: parallelise with threads or `rayon`.

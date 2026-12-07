@@ -20,3 +20,7 @@ http = ["dep:reqwest"]
 [dependencies]
 tiff = "0.9"
 reqwest = { version = "0.12", optional = true, default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+
+[dev-dependencies]
+mgrs-tile = { path = "../mgrs-tile", version = "0.1" }
+utm = "0.1"
