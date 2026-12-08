@@ -8,6 +8,7 @@ reforestation and carbon projects).
 |---|---|
 | [`cog-window`](crates/cog-window) | Read a pixel window from a Cloud Optimized GeoTIFF over HTTP range requests or from a local file, without GDAL. Overviews, geotransform, EPSG, nodata. |
 | [`mgrs-tile`](crates/mgrs-tile) | MGRS 100 km grid square of a WGS84 point, i.e. the Sentinel-2 tile id (`"30TXQ"`), with the Norway/Svalbard UTM exceptions. |
+| [`sentinel1-grd`](crates/sentinel1-grd) | Sentinel-1 GRD radar backscatter from AWS Open Data: thermal noise removal, γ⁰ calibration and terrain geocoding onto a UTM grid. No GDAL or SNAP. |
 
 Together they let you go from a longitude/latitude to Sentinel-2 L2A pixels
 on AWS Open Data in a few lines and a few hundred kilobytes of download.
@@ -17,6 +18,7 @@ on AWS Open Data in a few lines and a few hundred kilobytes of download.
 ```bash
 cargo test --workspace                   # offline tests
 cargo test -p cog-window -- --ignored    # reads a real Sentinel-2 band (network)
+cargo test -p sentinel1-grd -- --ignored # reads a real Sentinel-1 product and the DEM (network)
 ```
 
 Test fixtures for `cog-window` are written by GDAL:

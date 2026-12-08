@@ -1,11 +1,11 @@
 # Publishes to crates.io with trusted publishing (OIDC): no token stored in
-# GitHub. Pushing a tag `cog-window-v0.1.1` or `mgrs-tile-v0.1.1` publishes that
-# crate (the tag version must match its Cargo.toml).
+# GitHub. Pushing a tag `cog-window-v0.1.1`, `mgrs-tile-v0.1.1` or
+# `sentinel1-grd-v0.1.1` publishes that crate (the tag version must match its Cargo.toml).
 name: Publish
 
 on:
   push:
-    tags: ["cog-window-v*", "mgrs-tile-v*"]
+    tags: ["cog-window-v*", "mgrs-tile-v*", "sentinel1-grd-v*"]
 
 jobs:
   publish:
