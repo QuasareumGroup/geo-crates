@@ -1,0 +1,21 @@
+[package]
+name = "sentinel1-grd"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+authors = ["Quasareum"]
+description = "Read Sentinel-1 GRD radar backscatter from the open AWS bucket, calibrated and terrain-geocoded onto a map grid, in pure Rust."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/QuasareumGroup/geo-crates"
+readme = "README.md"
+keywords = ["sentinel-1", "sar", "radar", "satellite", "gis"]
+categories = ["science::geo"]
+
+[dependencies]
+cog-window = { version = "0.1", path = "../cog-window" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+roxmltree = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+utm = "0.1"
