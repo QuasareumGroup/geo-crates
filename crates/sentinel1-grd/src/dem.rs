@@ -7,7 +7,10 @@
 //! of 6 m moves a pixel by about 0.8 m / tan θ per metre, i.e. well under one
 //! 10 m pixel.
 
-use cog_window::{Cog, HttpSource, Pixels, Window};
+#[cfg(feature = "http")]
+use cog_window::HttpSource;
+use cog_window::{Cog, Pixels, RangeSource, Window};
+#[cfg(feature = "http")]
 use reqwest::blocking::Client;
 
 use crate::{MapGrid, Result};
@@ -26,10 +29,38 @@ fn tile_name(lat: i32, lon: i32) -> String {
 
 /// Ellipsoidal heights (metres) of the pixel centres of `grid`, bilinear.
 /// Sea tiles (absent from the bucket) give `geoid_undulation`.
+#[cfg(feature = "http")]
 pub fn copernicus_heights(
     client: &Client,
     grid: &MapGrid,
     geoid_undulation: f32,
+) -> Result<Vec<f32>> {
+    heights_from(grid, geoid_undulation, |url| {
+        HttpSource::with_client(client.clone(), url.to_string())
+    })
+}
+
+/// URLs of the DEM tiles that cover `grid` (some may not exist: sea).
+pub fn tile_urls(grid: &MapGrid) -> Vec<String> {
+    let (lon0, lat0, lon1, lat1) = grid.bounds();
+    let mut out = vec![];
+    for tlat in lat0.floor() as i32..=lat1.floor() as i32 {
+        for tlon in lon0.floor() as i32..=lon1.floor() as i32 {
+            let name = tile_name(tlat, tlon);
+            out.push(format!("{BUCKET}/{name}/{name}.tif"));
+        }
+    }
+    out
+}
+
+/// Same as [`copernicus_heights`], reading the DEM tiles through sources
+/// that `open` returns for their URLs (sans-IO). A tile whose header cannot
+/// be read counts as sea: a source that fails for another reason must be
+/// told apart by the caller.
+pub fn heights_from<S: RangeSource>(
+    grid: &MapGrid,
+    geoid_undulation: f32,
+    open: impl Fn(&str) -> S,
 ) -> Result<Vec<f32>> {
     let (w, h) = (grid.width, grid.height);
     let mut ll = Vec::with_capacity(w * h);
@@ -44,7 +75,7 @@ pub fn copernicus_heights(
         for tlon in lon0.floor() as i32..=lon1.floor() as i32 {
             let name = tile_name(tlat, tlon);
             let url = format!("{BUCKET}/{name}/{name}.tif");
-            let mut cog = match Cog::open(HttpSource::with_client(client.clone(), url)) {
+            let mut cog = match Cog::open(open(&url)) {
                 Ok(c) => c,
                 Err(_) => continue, // sea: no tile
             };

@@ -1,4 +1,5 @@
 //! Network tests against the open bucket: `cargo test -p sentinel1-grd -- --ignored`.
+#![cfg(feature = "http")]
 
 use sentinel1_grd::{catalog, catalog::ProductId, dem, MapGrid, Pol, Product};
 

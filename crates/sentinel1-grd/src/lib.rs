@@ -19,6 +19,16 @@
 //!    usual approximation of range-Doppler terrain correction, accurate to a
 //!    fraction of a pixel for moderate relief.
 //!
+//! ## Without HTTP (WebAssembly, async runtimes)
+//!
+//! With `default-features = false` the crate does no I/O. Every step that
+//! needs bytes from the buckets takes them from you: XML files as `&str`
+//! ([`Product::from_xml`], [`catalog::parse_listing`],
+//! [`catalog::parse_footprint`], [`catalog::parse_relative_orbit`]) and
+//! GeoTIFF windows through a [`cog_window::RangeSource`] that you open for a
+//! URL ([`Product::geocode_from`], [`dem::heights_from`]). The `http`
+//! feature (default) wraps the same code with a blocking `reqwest` client.
+//!
 //! Not done: radiometric terrain flattening (γ⁰ "RTC"). For change detection
 //! that compares each pixel with its own history *from the same relative
 //! orbit*, the terrain term cancels out.
@@ -42,15 +52,17 @@ pub mod annotation;
 pub mod catalog;
 pub mod dem;
 pub mod geocode;
+#[cfg(feature = "http")]
 mod http;
 mod product;
 
 pub use geocode::MapGrid;
-pub use product::{Pol, Product};
+pub use product::{xml_paths, Pol, Product};
 
 /// Errors returned by this crate.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(feature = "http")]
     #[error("HTTP: {0}")]
     Http(#[from] reqwest::Error),
     #[error("COG: {0}")]
