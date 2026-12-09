@@ -54,6 +54,27 @@ Per product and polarisation:
 Each step is also available on its own (`annotation`, `geocode`, `dem`
 modules) if you want to plug in your own DEM or grid.
 
+## Without HTTP: WebAssembly and async runtimes
+
+The default `http` feature reads the buckets with a blocking `reqwest`
+client. Turn it off and the crate does no I/O at all, so it builds for
+`wasm32-unknown-unknown` (Cloudflare Workers, browsers) and fits any async
+runtime. You fetch the bytes, the crate does the rest:
+
+```toml
+sentinel1-grd = { version = "0.2", default-features = false }
+```
+
+- catalogue: `catalog::listing_url` + `catalog::parse_listing`,
+  `catalog::parse_footprint` (`productInfo.json`),
+  `catalog::parse_relative_orbit` (`manifest.safe`);
+- product: `xml_paths` gives the XML files to fetch, `Product::from_xml`
+  parses them;
+- pixels: `Product::geocode_from` and `dem::heights_from` read GeoTIFF
+  windows through a `cog_window::RangeSource` that you open for each URL
+  (for example an in-memory cache filled by your async client: run, note the
+  missing byte range, fetch it, run again).
+
 ## Accuracy and limits
 
 - Geolocation: compared with Sentinel-2 over French forests, a residual shift
@@ -65,7 +86,8 @@ modules) if you want to plug in your own DEM or grid.
 - No radiometric terrain flattening (RTC). For change detection that compares
   each pixel with its own history from the same relative orbit, the terrain
   term cancels out; for mapping across orbits in steep terrain, it does not.
-- Blocking API; parallelise across products with threads or `rayon`.
+- The `http` feature is blocking: parallelise across products with threads
+  or `rayon`, or turn it off and bring your own async client (see above).
 - Only IW GRD products. SLC, EW and SM modes are not read.
 
 ## Used for

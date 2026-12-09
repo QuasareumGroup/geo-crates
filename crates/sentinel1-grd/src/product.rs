@@ -1,10 +1,14 @@
 #![allow(clippy::needless_range_loop)]
-use cog_window::{Cog, HttpSource, Pixels, Window};
+#[cfg(feature = "http")]
+use cog_window::HttpSource;
+use cog_window::{Cog, Pixels, RangeSource, Window};
+#[cfg(feature = "http")]
 use reqwest::blocking::Client;
 
 use crate::annotation::{Annotation, Calibration, Noise};
 use crate::catalog::ProductId;
 use crate::geocode::{map_grid, Mapping};
+#[cfg(feature = "http")]
 use crate::http::get_text;
 use crate::{Error, MapGrid, Result};
 
@@ -18,7 +22,8 @@ pub enum Pol {
 }
 
 impl Pol {
-    fn lower(self) -> &'static str {
+    /// `vv`, `vh`, `hh` or `hv`, as in the SAFE file names.
+    pub fn lower(self) -> &'static str {
         match self {
             Pol::VV => "vv",
             Pol::VH => "vh",
@@ -38,37 +43,87 @@ struct Band {
 pub struct Product {
     pub id: ProductId,
     pub annotation: Annotation,
-    client: Client,
+    #[cfg(feature = "http")]
+    client: Option<Client>,
     bands: Vec<Band>,
     /// Remove thermal noise before calibration (default: true).
     pub denoise: bool,
 }
 
+/// Paths, inside the product folder, of the XML files that
+/// [`Product::from_xml`] needs: `(annotation, [(pol, calibration, noise)])`.
+/// Fetch them with [`ProductId::url`]. A missing noise file (very old
+/// products) means no noise removal.
+pub fn xml_paths(id: &ProductId, pols: &[Pol]) -> (String, Vec<(Pol, String, String)>) {
+    let mode = id.name()[4..6].to_ascii_lowercase();
+    let first = pols.first().copied().unwrap_or(Pol::VV);
+    let ann = format!("annotation/{mode}-{}.xml", first.lower());
+    let bands = pols
+        .iter()
+        .map(|&pol| {
+            let p = pol.lower();
+            (
+                pol,
+                format!("annotation/calibration/calibration-{mode}-{p}.xml"),
+                format!("annotation/calibration/noise-{mode}-{p}.xml"),
+            )
+        })
+        .collect();
+    (ann, bands)
+}
+
 impl Product {
+    /// A product from the text of its XML files (see [`xml_paths`]), without
+    /// any I/O: `bands` gives, per polarisation, the calibration file and
+    /// the noise file (`None` if absent).
+    pub fn from_xml(
+        id: ProductId,
+        annotation: &str,
+        bands: &[(Pol, &str, Option<&str>)],
+    ) -> Result<Self> {
+        if bands.is_empty() {
+            return Err(Error::Annotation("no polarisation".into()));
+        }
+        let mut out = Vec::with_capacity(bands.len());
+        for &(pol, cal, noise) in bands {
+            out.push(Band {
+                pol,
+                calibration: Calibration::parse(cal)?,
+                noise: match noise {
+                    Some(t) => Noise::parse(t)?,
+                    None => Noise::default(),
+                },
+            });
+        }
+        Ok(Product {
+            id,
+            annotation: Annotation::parse(annotation)?,
+            #[cfg(feature = "http")]
+            client: None,
+            bands: out,
+            denoise: true,
+        })
+    }
+
+    /// Polarisations of the product, in the order of the bands returned by
+    /// the geocoding functions.
+    pub fn pols(&self) -> Vec<Pol> {
+        self.bands.iter().map(|b| b.pol).collect()
+    }
+
     /// Loads the annotation, calibration and noise files (≈ 5 MB in all for
     /// two polarisations) of the requested polarisations.
+    #[cfg(feature = "http")]
     pub fn open(client: &Client, id: ProductId, pols: &[Pol]) -> Result<Self> {
-        let first = pols
-            .first()
-            .ok_or_else(|| Error::Annotation("no polarisation".into()))?;
-        let mode = id.name()[4..6].to_ascii_lowercase();
-        let ann = Annotation::parse(&get_text(
-            client,
-            &id.url(&format!("annotation/{mode}-{}.xml", first.lower())),
-        )?)?;
+        if pols.is_empty() {
+            return Err(Error::Annotation("no polarisation".into()));
+        }
+        let (ann_path, paths) = xml_paths(&id, pols);
+        let ann = Annotation::parse(&get_text(client, &id.url(&ann_path))?)?;
         let mut bands = Vec::new();
-        for &pol in pols {
-            let p = pol.lower();
-            let calibration = Calibration::parse(&get_text(
-                client,
-                &id.url(&format!(
-                    "annotation/calibration/calibration-{mode}-{p}.xml"
-                )),
-            )?)?;
-            let noise = match get_text(
-                client,
-                &id.url(&format!("annotation/calibration/noise-{mode}-{p}.xml")),
-            ) {
+        for (pol, cal, noi) in paths {
+            let calibration = Calibration::parse(&get_text(client, &id.url(&cal))?)?;
+            let noise = match get_text(client, &id.url(&noi)) {
                 Ok(t) => Noise::parse(&t)?,
                 Err(Error::NotFound(_)) => Noise::default(),
                 Err(e) => return Err(e),
@@ -82,7 +137,7 @@ impl Product {
         Ok(Product {
             id,
             annotation: ann,
-            client: client.clone(),
+            client: Some(client.clone()),
             bands,
             denoise: true,
         })
@@ -126,13 +181,36 @@ impl Product {
     /// the image. Multilooked by a box filter of about the grid resolution.
     /// `heights`: ellipsoidal terrain heights of the grid pixels (see
     /// [`crate::dem`]); pass zeros to ignore terrain.
+    #[cfg(feature = "http")]
     pub fn geocode(&self, grid: &MapGrid, heights: &[f32]) -> Result<Vec<Vec<f32>>> {
         let m = self.mapping(grid, heights);
         self.geocode_with(grid, &m)
     }
 
     /// Same as [`Product::geocode`], with a mapping computed beforehand.
+    /// Products made by [`Product::from_xml`] have no HTTP client: use
+    /// [`Product::geocode_from`].
+    #[cfg(feature = "http")]
     pub fn geocode_with(&self, grid: &MapGrid, m: &Mapping) -> Result<Vec<Vec<f32>>> {
+        let client = self
+            .client
+            .clone()
+            .ok_or_else(|| Error::Annotation("no HTTP client: use geocode_from".into()))?;
+        self.geocode_from(grid, m, |url| {
+            HttpSource::with_client(client.clone(), url.to_string())
+        })
+    }
+
+    /// Same as [`Product::geocode_with`], reading the measurement GeoTIFFs
+    /// through sources that `open` returns for their URLs (sans-IO: an
+    /// in-memory cache, an async bridge…). Only the window that covers the
+    /// grid is read.
+    pub fn geocode_from<S: RangeSource>(
+        &self,
+        grid: &MapGrid,
+        m: &Mapping,
+        open: impl Fn(&str) -> S,
+    ) -> Result<Vec<Vec<f32>>> {
         let a = &self.annotation;
         let n = grid.width * grid.height;
         let look = (grid.res / a.range_spacing).round().max(1.0) as i64;
@@ -164,7 +242,7 @@ impl Product {
             let url = self
                 .id
                 .url(&format!("measurement/{mode}-{}.tiff", b.pol.lower()));
-            let mut cog = Cog::open(HttpSource::with_client(self.client.clone(), url))?;
+            let mut cog = Cog::open(open(&url))?;
             let ras = cog.read_window(Window::new(wp0, wl0, ww, wh))?;
             let dn: Vec<f64> = match ras.data {
                 Pixels::U16(v) => v.into_iter().map(f64::from).collect(),

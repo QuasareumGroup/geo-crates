@@ -13,10 +13,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Sans-IO build for WebAssembly
+        run: |
+          cargo clippy -p sentinel1-grd --no-default-features --all-targets -- -D warnings
+          cargo build -p sentinel1-grd --no-default-features --target wasm32-unknown-unknown
       - name: Network test (Sentinel-2 on AWS Open Data)
         run: cargo test -p cog-window -- --ignored
       - name: Network test (Sentinel-1 GRD and Copernicus DEM on AWS Open Data)

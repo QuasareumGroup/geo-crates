@@ -5,9 +5,11 @@
 //! (footprint), `manifest.safe`, `annotation/` and `measurement/`.
 //! Listing is plain S3 `ListObjectsV2`: no catalogue API is needed.
 
+#[cfg(feature = "http")]
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "http")]
 use crate::http::{get_bytes, get_text};
 use crate::{Error, Result};
 
@@ -65,7 +67,9 @@ impl ProductId {
         self.name()[49..55].parse().unwrap_or(0)
     }
     /// Relative orbit (track), 1-175, from the absolute orbit for S1A and
-    /// S1B. `None` for other units: use [`relative_orbit_from_manifest`].
+    /// S1B. `None` for other units: read it from `manifest.safe`
+    /// ([`parse_relative_orbit`]). For Sentinel-1C the offset between
+    /// absolute and relative orbit changed in 2026, so no formula is used.
     pub fn relative_orbit(&self) -> Option<u32> {
         let a = self.absolute_orbit() as i64;
         let off = match self.mission() {
@@ -81,7 +85,52 @@ impl ProductId {
     }
 }
 
+/// Bucket prefix of the products of a day, for a mode (`IW`) and
+/// polarisation (`DV` = VV+VH).
+pub fn day_prefix(year: i32, month: u32, day: u32, mode: &str, pol: &str) -> String {
+    format!("GRD/{year}/{month}/{day}/{mode}/{pol}/")
+}
+
+/// URL of one page of the S3 listing of `prefix` (`token`: the
+/// continuation token of the previous page).
+pub fn listing_url(prefix: &str, token: Option<&str>) -> String {
+    let mut url = format!("{BUCKET}/?list-type=2&delimiter=/&prefix={prefix}");
+    if let Some(t) = token {
+        url.push_str("&continuation-token=");
+        url.push_str(&encode(t));
+    }
+    url
+}
+
+/// Products of one page of an S3 listing, and the continuation token of
+/// the next page (`None` on the last page).
+pub fn parse_listing(xml: &str) -> Result<(Vec<ProductId>, Option<String>)> {
+    let doc = roxmltree::Document::parse(xml)?;
+    let mut out = Vec::new();
+    for n in doc
+        .descendants()
+        .filter(|n| n.has_tag_name("CommonPrefixes"))
+    {
+        if let Some(p) = n
+            .children()
+            .find(|c| c.has_tag_name("Prefix"))
+            .and_then(|c| c.text())
+        {
+            if let Some(id) = ProductId::parse(p) {
+                out.push(id);
+            }
+        }
+    }
+    let token = doc
+        .descendants()
+        .find(|n| n.has_tag_name("NextContinuationToken"))
+        .and_then(|n| n.text())
+        .map(str::to_string);
+    Ok((out, token))
+}
+
 /// Products of one day, for a mode (`IW`) and polarisation (`DV` = VV+VH).
+#[cfg(feature = "http")]
 pub fn list_day_mode(
     client: &Client,
     year: i32,
@@ -90,36 +139,14 @@ pub fn list_day_mode(
     mode: &str,
     pol: &str,
 ) -> Result<Vec<ProductId>> {
-    let prefix = format!("GRD/{year}/{month}/{day}/{mode}/{pol}/");
+    let prefix = day_prefix(year, month, day, mode, pol);
     let mut out = Vec::new();
     let mut token: Option<String> = None;
     loop {
-        let mut url = format!("{BUCKET}/?list-type=2&delimiter=/&prefix={prefix}");
-        if let Some(t) = &token {
-            url.push_str("&continuation-token=");
-            url.push_str(&encode(t));
-        }
-        let xml = get_text(client, &url)?;
-        let doc = roxmltree::Document::parse(&xml)?;
-        for n in doc
-            .descendants()
-            .filter(|n| n.has_tag_name("CommonPrefixes"))
-        {
-            if let Some(p) = n
-                .children()
-                .find(|c| c.has_tag_name("Prefix"))
-                .and_then(|c| c.text())
-            {
-                if let Some(id) = ProductId::parse(p) {
-                    out.push(id);
-                }
-            }
-        }
-        token = doc
-            .descendants()
-            .find(|n| n.has_tag_name("NextContinuationToken"))
-            .and_then(|n| n.text())
-            .map(str::to_string);
+        let xml = get_text(client, &listing_url(&prefix, token.as_deref()))?;
+        let (ids, next) = parse_listing(&xml)?;
+        out.extend(ids);
+        token = next;
         if token.is_none() {
             return Ok(out);
         }
@@ -128,14 +155,20 @@ pub fn list_day_mode(
 
 /// Interferometric Wide swath, dual polarisation VV+VH: the default
 /// acquisition mode over land.
+#[cfg(feature = "http")]
 pub fn list_day(client: &Client, year: i32, month: u32, day: u32) -> Result<Vec<ProductId>> {
     list_day_mode(client, year, month, day, "IW", "DV")
 }
 
 /// Footprint (outer ring, `(lon, lat)`), from `productInfo.json`.
+#[cfg(feature = "http")]
 pub fn footprint(client: &Client, id: &ProductId) -> Result<Vec<(f64, f64)>> {
-    let v: serde_json::Value =
-        serde_json::from_slice(&get_bytes(client, &id.url("productInfo.json"))?)?;
+    parse_footprint(&get_bytes(client, &id.url("productInfo.json"))?)
+}
+
+/// Footprint (outer ring, `(lon, lat)`) from the bytes of `productInfo.json`.
+pub fn parse_footprint(product_info: &[u8]) -> Result<Vec<(f64, f64)>> {
+    let v: serde_json::Value = serde_json::from_slice(product_info)?;
     let fp = &v["footprint"];
     let ring = match fp["type"].as_str() {
         Some("MultiPolygon") => &fp["coordinates"][0][0],
@@ -151,8 +184,13 @@ pub fn footprint(client: &Client, id: &ProductId) -> Result<Vec<(f64, f64)>> {
 }
 
 /// Relative orbit read from `manifest.safe` (works for every unit).
+#[cfg(feature = "http")]
 pub fn relative_orbit_from_manifest(client: &Client, id: &ProductId) -> Result<u32> {
-    let t = get_text(client, &id.url("manifest.safe"))?;
+    parse_relative_orbit(&get_text(client, &id.url("manifest.safe"))?)
+}
+
+/// Relative orbit from the text of `manifest.safe`.
+pub fn parse_relative_orbit(t: &str) -> Result<u32> {
     let k = t
         .find("relativeOrbitNumber")
         .ok_or_else(|| Error::Annotation("relativeOrbitNumber".into()))?;
@@ -215,6 +253,28 @@ mod tests {
         let b = ProductId::parse("GRD/2021/12/1/IW/DV/S1B_IW_GRDH_1SDV_20211201T060000_20211201T060025_030000_0393B4_ABCD").unwrap();
         assert_eq!(b.relative_orbit(), Some((30000 - 27) % 175 + 1));
         assert!(ProductId::parse("GRD/2021/12/1/IW/DV/README").is_none());
+    }
+
+    #[test]
+    fn listing_and_manifest() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult><Prefix>GRD/2026/11/20/IW/DV/</Prefix>
+<NextContinuationToken>a+b/c=</NextContinuationToken>
+<CommonPrefixes><Prefix>GRD/2026/11/20/IW/DV/S1C_IW_GRDH_1SDV_20261120T000459_20261120T000528_010413_014CFA_CAF7/</Prefix></CommonPrefixes>
+<CommonPrefixes><Prefix>GRD/2026/11/20/IW/DV/README/</Prefix></CommonPrefixes>
+</ListBucketResult>"#;
+        let (ids, token) = parse_listing(xml).unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0].mission(), "S1C");
+        assert_eq!(ids[0].relative_orbit(), None);
+        assert_eq!(token.as_deref(), Some("a+b/c="));
+        assert!(listing_url("GRD/2026/11/20/IW/DV/", Some("a+b/c="))
+            .ends_with("&continuation-token=a%2Bb%2Fc%3D"));
+        assert_eq!(day_prefix(2025, 3, 5, "IW", "DV"), "GRD/2025/3/5/IW/DV/");
+        let m = "<safe:orbitNumber type=\"start\">9480</safe:orbitNumber>\n<safe:relativeOrbitNumber type=\"start\">107</safe:relativeOrbitNumber>";
+        assert_eq!(parse_relative_orbit(m).unwrap(), 107);
+        let fp = br#"{"footprint":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}}"#;
+        assert_eq!(parse_footprint(fp).unwrap().len(), 4);
     }
 
     #[test]

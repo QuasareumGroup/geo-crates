@@ -1,6 +1,6 @@
 [package]
 name = "sentinel1-grd"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.80"
 authors = ["Quasareum"]
@@ -12,10 +12,27 @@ keywords = ["sentinel-1", "sar", "radar", "satellite", "gis"]
 categories = ["science::geo"]
 
 [dependencies]
-cog-window = { version = "0.1", path = "../cog-window" }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+cog-window = { version = "0.1", path = "../cog-window", default-features = false }
+reqwest = { version = "0.12", optional = true, default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
 roxmltree = "0.20"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 utm = "0.1"
+
+[features]
+default = ["http"]
+## Blocking HTTP access to the AWS buckets (reqwest). Without it, the crate
+## is sans-IO and builds for WebAssembly: bring your own byte source.
+http = ["dep:reqwest", "cog-window/http"]
+
+[[example]]
+name = "quicklook"
+required-features = ["http"]
+
+[[example]]
+name = "terrain_shift"
+required-features = ["http"]
+
+[package.metadata.docs.rs]
+all-features = true
